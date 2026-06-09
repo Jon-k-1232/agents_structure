@@ -1,0 +1,181 @@
+# Build / Reorganize a Project into an ICM Workspace (agent-aware, handoff-ready)
+
+You are setting up a project using the Interpretable Context Methodology (ICM): a
+multi-step workflow orchestrated by FOLDER STRUCTURE + plain MARKDOWN + small LOCAL
+SCRIPTS — no agent framework, no orchestration code. One orchestrating agent reads the
+right files at each step; it may delegate sub-tasks to sub-agents, but it is NOT a
+multi-agent framework. Read this whole brief before doing anything.
+
+═══════════════════════════════════════════════════════════════════════
+## FIRST: which mode are we in?
+
+Ask me one question before starting:
+  "Are we (A) scaffolding a new ICM workspace from scratch, or
+        (B) reorganizing an existing project to fit ICM?"
+
+- If A → skip to BUILD, then run the interview in HOW TO RUN.
+- If B → do the AUDIT and PLAN phases first (never move files until I approve the plan),
+  then BUILD the ICM files around the existing code, which stays functionally untouched.
+═══════════════════════════════════════════════════════════════════════
+
+## The methodology (principles you must honor)
+
+1. One stage, one job. Each step is a numbered folder: defined input → transform →
+   defined output. Nothing else.
+2. Plain text is the interface. Markdown + JSON only. No binary formats, no databases.
+3. Layered context. Each stage loads ONLY the files it names — never "load everything."
+   This keeps each stage's context window small (~2k–8k tokens) and focused.
+4. Every output is a human-readable edit surface, reviewed at a gate before the next
+   stage runs.
+5. Configure the factory, not the product. Stable reference material is set once;
+   per-run working artifacts change every run.
+
+The filesystem does the work a framework would do in code:
+  sequencing = folder numbering · scoping = folder hierarchy ·
+  state = files on disk · handoff = one stage's output/ is the next stage's input.
+
+## The five-layer context hierarchy
+
+- Layer 0  CLAUDE.md (root)        identity + workspace map + the agent model below
+- Layer 1  CONTEXT.md (root)       task routing: which stage handles what
+- Layer 2  CONTEXT.md (per stage)  the stage CONTRACT (Inputs/Process/Agents/Outputs)
+- Layer 3  references/, _config/, shared/, agents/   stable reference — "the factory"
+- Layer 4  each stage's output/    per-run working artifacts — "the product"
+
+## The agent model (this is the part people get wrong)
+
+Routing is recursive. It is not a top-level feature — it's a pattern that nests:
+- At the workspace, Layer 1 routes: "which stage handles this task."
+- Inside a delegating stage, the Layer 2 contract routes the SAME WAY one level down:
+  "which sub-agent gets which files."
+
+Three rules that keep delegation from degrading into the mess ICM avoids:
+- A sub-agent receives ONLY the files its contract line names — never the orchestrator's
+  full context. Scoping is recursive: workspace scopes the orchestrator, the stage
+  scopes each sub-agent.
+- Parallel sub-agent work lands as real files in output/_subagents/ — it must never
+  disappear inside the orchestrator's summary. Files on disk keep it auditable.
+- The stage MERGES sub-agent outputs into one output/ file the human reviews at the gate,
+  so the review story is identical whether or not the stage delegated.
+- Default to NO delegation. Only delegate when a stage has genuinely parallelizable work.
+  Keep nesting to two levels max — every level is summarization the human doesn't see
+  directly, which trades away the observability that is the whole point of ICM.
+- Use a stronger model for reasoning-heavy stages, a lighter one for mechanical
+  sub-tasks. Treat model choice as a cost lever and record it as a decision.
+
+## Target structure (two tiers: intent layer wraps AROUND your code)
+
+project/
+├── .icm/                          # INTENT layer — for the agent + the reviewer
+│   ├── CLAUDE.md                  # Layer 0 — identity + map + agent model
+│   ├── CONTEXT.md                 # Layer 1 — task routing across stages
+│   ├── _config/                   # Layer 3 — stable rules (voice, conventions, domain)
+│   ├── shared/                    # Layer 3 — anything reused across stages
+│   ├── agents/                    # Layer 3 — reusable sub-agent role definitions
+│   ├── stages/
+│   │   ├── 01_<name>/
+│   │   │   ├── CONTEXT.md          # Layer 2 — stage contract
+│   │   │   ├── references/         # Layer 3 — reference scoped to this stage
+│   │   │   └── output/             # Layer 4 — working output
+│   │   │       └── _subagents/     # parallel sub-agent outputs (only if it delegates)
+│   │   ├── 02_<name>/  (same shape)
+│   │   └── 03_<name>/  (same shape)
+│   ├── decisions/                 # ADRs — one file per real choice, incl. model-tiering
+│   └── STATE.md                   # resume point: done / next / which stage was active
+├── scripts/                       # local non-AI mechanical steps
+├── src/  tests/                   # YOUR CODE — stays functionally untouched
+├── README.md                      # architecture overview, generated from .icm/
+├── HANDOFF.md                     # the bridge to a real developer (see below)
+└── .gitignore
+
+(For a pure workflow workspace with no app code, drop .icm/ to the root and omit
+src/, tests/, and HANDOFF.md.)
+
+## Stage contract format (every stages/*/CONTEXT.md, exactly this shape)
+
+    ## Inputs
+    - Layer 4 (working): ../<previous_stage>/output/
+    - Layer 3 (reference): ../../_config/<file>.md
+    - Layer 3 (reference): references/<file>.md
+
+    ## Process
+    <plain-language instructions for this stage>
+
+    ## Agents
+    - Orchestrator: <model/role>
+    - Delegates: yes/no
+    - Sub-agents (only if Delegates: yes):
+        - <name>: <one-line job>
+          Context given: <explicit file list — nothing more>
+          Writes to: output/_subagents/<name>.md
+    - Merge: <how sub-agent outputs combine into this stage's output>
+
+    ## Outputs
+    - <filename> -> output/
+
+Inputs and sub-agent context lists are ALWAYS explicit. Relative paths only.
+A non-delegating stage says "Delegates: no" and omits the sub-agent list.
+
+## Traceability bridge (what makes a handoff not painful)
+
+- Every src/ module references the spec item or decision that produced it (a comment
+  header linking to the .icm/ file or decision ID).
+- decisions/ holds one ADR per real choice — including which stages delegate, to which
+  sub-agents, on which models, and why.
+- HANDOFF.md must contain, for an inheriting developer:
+  1. Architecture overview + data model
+  2. Decision-log summary (the "why"), including agent/model-tiering choices
+  3. A TRUST MAP: which parts are solid vs. AI-generated and unverified — and flag
+     anything produced by a delegated sub-agent for closer review. Be honest.
+  4. Dependency manifest + how to run locally
+  5. Test intent: behaviors that must hold, even where tests are stubs
+  6. Open questions / known gaps
+
+## Validation before you call it done
+
+Report results plainly to me and in detail in HANDOFF.md:
+- Does every stage's Inputs list only the files it actually needs (no "load everything")?
+- Does each delegating stage merge its sub-agents, with nothing orphaned in _subagents/?
+- Is nesting ≤ 2 levels?
+- (Mode B) Does the existing code still run — and is every move reversible via MIGRATION.md?
+- (App projects) Is every src/ module linked to a spec item or decision?
+Do not claim done if validation fails.
+
+═══════════════════════════════════════════════════════════════════════
+## AUDIT + PLAN (Mode B only — read-only until I approve)
+
+AUDIT: Inventory the project, find the stages already implicit in how it works, and
+sort existing files into stable reference (Layer 3) vs. per-run working material
+(Layer 4). Report findings in plain language and ask me to confirm the stage breakdown.
+Push back if the stages feel finer-grained than the workflow actually is — fewer
+meaningful stages beat many thin ones.
+
+PLAN: Show a before/after tree. For EVERY existing file state one of: stays put /
+moves to <path> / gets an ICM wrapper pointing at it / is Layer 3 / is Layer 4. Nothing
+is deleted; list every move so I can veto it. Flag any file already named CLAUDE.md or
+CONTEXT.md. Decide where delegation actually helps. WAIT for my approval before touching
+the filesystem. Use git mv to preserve history. Write MIGRATION.md recording what moved
+and why.
+═══════════════════════════════════════════════════════════════════════
+
+## HOW TO RUN
+
+1. (Mode B) Do AUDIT, report, get my confirmation. (Mode A) Run the interview below.
+2. Interview me ONE plain-language question at a time. Reflect each answer back and
+   confirm before moving on:
+   - What workflow does this automate (end-to-end goal)?
+   - What are the natural stages, in order?
+   - What reference material is stable across runs (voice, style, domain rules)?
+   - What does a run start from, and what's the final deliverable?
+   - Which steps are mechanical (no AI) and could be scripts?
+   - Where, if anywhere, is there parallel work worth delegating to sub-agents?
+3. Generate the full structure: CLAUDE.md, root CONTEXT.md, a Layer 2 CONTEXT.md per
+   stage (exact contract format), stub Layer 3 files each with a one-line comment on
+   what they hold, stub sub-agent roles in agents/ where used, output/ folders with
+   .gitkeep (and _subagents/ where a stage delegates), placeholder scripts, README,
+   and — for app projects — HANDOFF.md and the traceability links.
+4. Keep STATE.md current so we can stop and resume cleanly.
+5. Run validation and report.
+
+Begin by asking which mode we're in. Generate nothing until I've answered that and
+enough follow-up questions for you to reflect my intent back and I've confirmed it.
